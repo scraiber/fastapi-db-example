@@ -1,85 +1,126 @@
+x-postgres-common: &postgres-common
+  image: postgres:18-alpine
+  environment: &postgres-env
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: postgres
+    POSTGRES_DB: foo
+    PGDATA: /var/lib/postgresql/data
+    REPLICATION_USER: repl_user
+    REPLICATION_PASSWORD: repl_password
+    REPLICATION_SLOT: replica1
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres -d foo"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+
 services:
   web:
     build:
+      context: .
       dockerfile: Dockerfile
+      target: dev
+    # Directories only: a single-file bind mount breaks as soon as an editor
+    # replaces the file instead of writing it in place.
     volumes:
-      - ./src/app:/usr/src/app
-      - ./src/tests:/usr/src/tests
-      - ./pyproject.toml:/usr/src/pyproject.toml
+      - ./src/app:/usr/src/src/app
+      - ./src/tests:/usr/src/src/tests
     ports:
-      - 8000:8000
+      - "${WEB_PORT:-8000}:8000"
     environment:
       PRIMARY_DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/foo
       REPLICA_DATABASE_URL: postgresql+asyncpg://postgres:postgres@db_replica:5432/foo
+      REDIS_URL: redis://redis_db:6379
       S3_ENDPOINT_URL: http://minio:9000
       S3_ACCESS_KEY_ID: minio_access_key
       S3_SECRET_ACCESS_KEY_ID: minio_secret_key
       S3_BUCKET_NAME: example-bucket
-      REDIS_URL: redis://redis_db:6379
+      CORS_ALLOW_ORIGINS: '["http://localhost:3000"]'
     depends_on:
-      - db_replica
-      - redis_db
-      - minio
-      - createbuckets
+      db:
+        condition: service_healthy
+      db_replica:
+        condition: service_healthy
+      redis_db:
+        condition: service_healthy
+      createbuckets:
+        condition: service_completed_successfully
 
   db:
-    image: bitnami/postgresql:16
+    <<: *postgres-common
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - hot_standby=on
+    volumes:
+      - ./docker_postgresql_scripts/primary_init.sh:/docker-entrypoint-initdb.d/10_primary_init.sh:ro
+      - db_primary_data:/var/lib/postgresql/data
     expose:
-      - 5432
-    environment:
-      POSTGRESQL_USERNAME: postgres
-      POSTGRESQL_PASSWORD: postgres
-      POSTGRESQL_DATABASE: foo
-      POSTGRESQL_REPLICATION_MODE: master
-      POSTGRESQL_REPLICATION_USER: repl_user
-      POSTGRESQL_REPLICATION_PASSWORD: repl_password
+      - "5432"
 
   db_replica:
-    image: bitnami/postgresql:16
-    expose:
-      - 5432
-    depends_on:
-      - db
+    <<: *postgres-common
     environment:
-      POSTGRESQL_REPLICATION_MODE: slave
-      POSTGRESQL_REPLICATION_USER: repl_user
-      POSTGRESQL_REPLICATION_PASSWORD: repl_password
-      POSTGRESQL_MASTER_HOST: db
-      POSTGRESQL_USERNAME: postgres
-      POSTGRESQL_PASSWORD: postgres
-      POSTGRESQL_MASTER_PORT_NUMBER: 5432
+      <<: *postgres-env
+      PRIMARY_HOST: db
+      PRIMARY_PORT: 5432
+    entrypoint: ["/usr/local/bin/replica_init.sh"]
+    volumes:
+      - ./docker_postgresql_scripts/replica_init.sh:/usr/local/bin/replica_init.sh:ro
+      - db_replica_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    depends_on:
+      db:
+        condition: service_healthy
 
   redis_db:
-    image: redis:7.0
-    ports:
-      - '6379:6379'
+    image: redis:8-alpine
+    expose:
+      - "6379"
     volumes:
-      - 'redis_data:/bitnami/redis/data'
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   minio:
-    image: minio/minio:RELEASE.2023-01-31T02-24-19Z
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
     ports:
-      - "9000:9000"
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - ./storage/minio:/data
+      - minio_data:/data
     environment:
-      MINIO_ACCESS_KEY: minio_access_key
-      MINIO_SECRET_KEY: minio_secret_key
-    command: server --address 0.0.0.0:9000 /data
+      MINIO_ROOT_USER: minio_access_key
+      MINIO_ROOT_PASSWORD: minio_secret_key
+    command: server --address 0.0.0.0:9000 --console-address 0.0.0.0:9001 /data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   createbuckets:
-    image: minio/mc
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
     depends_on:
-      - minio
+      minio:
+        condition: service_healthy
     entrypoint: >
       /bin/sh -c "
-      /usr/bin/mc alias set myminio http://minio:9000 minio_access_key minio_secret_key;
-      /usr/bin/mc mb myminio/example-bucket;
-      /usr/bin/mc policy set public myminio/example-bucket;
-      exit 0;
+      mc alias set myminio http://minio:9000 minio_access_key minio_secret_key &&
+      mc mb --ignore-existing myminio/example-bucket &&
+      mc anonymous set public myminio/example-bucket
       "
 
 volumes:
+  db_primary_data:
+  db_replica_data:
   redis_data:
-    driver: local
-
+  minio_data:

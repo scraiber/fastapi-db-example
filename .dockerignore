@@ -1,0 +1,11 @@
+.git
+.github
+.circleci
+.idea
+.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+storage
+*.md
+!README.md

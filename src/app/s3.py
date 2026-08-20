@@ -1,49 +1,78 @@
+import asyncio
 import io
-import os
-import boto3
+from contextlib import AsyncExitStack
+from typing import Any
 
-
+import aioboto3
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from fastapi import status as http_status
 
-from app import S3_BUCKET_NAME
+from app.config import settings
+
+# aioboto3 clients are async context managers, so the process keeps one open for
+# its whole lifetime instead of paying the handshake per request.
+_stack = AsyncExitStack()
+_client: Any = None
+_lock = asyncio.Lock()
 
 
-def s3():
-    return boto3.resource('s3',
-                          endpoint_url=os.environ.get('S3_ENDPOINT_URL', None),
-                          aws_access_key_id=os.environ['S3_ACCESS_KEY_ID'],
-                          aws_secret_access_key=os.environ['S3_SECRET_ACCESS_KEY_ID']
-                          )
+async def s3_client() -> Any:
+    global _client
+    if _client is not None:
+        return _client
+
+    async with _lock:
+        if _client is None:
+            session = aioboto3.Session()
+            client = session.client(
+                "s3",
+                endpoint_url=settings.s3_endpoint_url,
+                aws_access_key_id=settings.s3_access_key_id,
+                aws_secret_access_key=settings.s3_secret_access_key_id,
+                region_name=settings.s3_region_name,
+            )
+            _client = await _stack.enter_async_context(client)
+    return _client
 
 
-async def upload_to_s3(file: bytes, key: str):
+async def dispose_s3() -> None:
+    global _client
+    await _stack.aclose()
+    _client = None
+
+
+async def upload_to_s3(file: bytes, key: str) -> None:
+    client = await s3_client()
     try:
-        s3().meta.client.upload_fileobj(Fileobj=io.BytesIO(file), Bucket=S3_BUCKET_NAME, Key=key)
-    except Exception:
-        raise HTTPException(status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-                            detail="File could not be uploaded")
-
-
-async def get_from_s3(key: str):
-    try:
-        obj = s3().Object(S3_BUCKET_NAME, key)
-        file = obj.get()['Body'].read()
-        return file
+        await client.upload_fileobj(io.BytesIO(file), settings.s3_bucket_name, key)
     except ClientError as ex:
-        if ex.response['Error']['Code'] == 'NoSuchKey':
-            return b''
-        else:
-            raise HTTPException(status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail="File could not be obtained")
-    except Exception:
-        raise HTTPException(status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-                            detail="File could not be obtained")
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="File could not be uploaded",
+        ) from ex
 
 
-async def delete_from_bucket(key: str):
+async def get_from_s3(key: str) -> bytes:
+    client = await s3_client()
     try:
-        s3().meta.client.delete_object(Bucket=S3_BUCKET_NAME, Key=key)
-    except Exception:
-        raise HTTPException(status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR, detail="File could not be deleted")
+        obj = await client.get_object(Bucket=settings.s3_bucket_name, Key=key)
+        return await obj["Body"].read()
+    except ClientError as ex:
+        if ex.response["Error"]["Code"] in {"NoSuchKey", "404"}:
+            return b""
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="File could not be obtained",
+        ) from ex
+
+
+async def delete_from_bucket(key: str) -> None:
+    client = await s3_client()
+    try:
+        await client.delete_object(Bucket=settings.s3_bucket_name, Key=key)
+    except ClientError as ex:
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="File could not be deleted",
+        ) from ex

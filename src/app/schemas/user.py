@@ -1,11 +1,11 @@
-from enum import Enum
+from enum import StrEnum
 
-from sqlmodel import SQLModel, Field
+from sqlmodel import Field, SQLModel
 
 
-class ColorThemeMode(str, Enum):
-    light = 'light'
-    dark = 'dark'
+class ColorThemeMode(StrEnum):
+    light = "light"
+    dark = "dark"
 
 
 class UserNames(SQLModel):

@@ -1,40 +1,72 @@
-[tool.poetry]
+[project]
 name = "fastapi-db-example"
-version = "0.1.0"
+version = "1.0.0"
 description = "FastAPI example to interact with different databases"
-authors = ["Scraiber GmbH <contact@scraiber.com>"]
 readme = "README.md"
 license = "MIT"
-packages = [{ include = "app", from = "src" }]
-package-mode = false
+authors = [{ name = "Scraiber GmbH", email = "contact@scraiber.com" }]
+requires-python = ">=3.14"
+dependencies = [
+    "asyncpg==0.31.0",
+    "aioboto3==15.5.0",
+    "fastapi==0.141.1",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.15.0",
+    "redis[hiredis]==8.1.0",
+    "sqlalchemy==2.0.52",
+    "sqlmodel==0.0.39",
+    "uvicorn[standard]==0.52.4",
+]
 
-[tool.poetry.dependencies]
-python = "^3.13"
-fastapi = "0.115.11"
-sqlmodel = "0.0.24"
-pydantic = {version = "2.10.6", extras = ["email"]}
-asyncpg = "0.30.0"
-sqlalchemy = "2.0.38"
-python-dotenv = "1.0.1"
-boto3 = "1.37.1"
-redis = {version = "5.2.1", extras = ["hiredis"]}
-uvicorn = "0.34.0"
+[dependency-groups]
+dev = [
+    "httpx==0.28.1",
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+    "ruff==0.16.4",
+]
 
-[tool.poetry.group.dev.dependencies]
-pytest = "8.3.5"
-pytest-asyncio = "0.25.3"
-httpx = "0.28.1"
-psycopg2-binary = "2.9.10"
-asyncio = "3.4.3"
-asgi-lifespan = "2.1.0"
-trio = "0.29.0"
-
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
-asyncio_default_fixture_loop_scope = "function"
-filterwarnings = [
-    "ignore::DeprecationWarning",
+pythonpath = ["src"]
+testpaths = ["src/tests"]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",    # pycodestyle
+    "F",         # pyflakes
+    "I",         # isort
+    "N",         # pep8-naming
+    "UP",        # pyupgrade
+    "B",         # flake8-bugbear
+    "A",         # flake8-builtins
+    "C4",        # flake8-comprehensions
+    "DTZ",       # flake8-datetimez
+    "T20",       # flake8-print
+    "SIM",       # flake8-simplify
+    "TID",       # flake8-tidy-imports
+    "PTH",       # flake8-use-pathlib
+    "RUF",       # ruff-specific
+    "ASYNC",     # flake8-async
+    "S",         # flake8-bandit
 ]
+ignore = [
+    "B008",  # FastAPI relies on function calls (Depends/Query) in argument defaults
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/tests/*" = ["S101", "S311"]  # asserts and non-crypto randomness are fine in tests
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]

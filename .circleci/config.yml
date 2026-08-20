@@ -1,13 +1,34 @@
 version: 2.1
-orbs:
-  slack: circleci/slack@4.12.5
+
 executors:
   docker-publisher:
     environment:
       IMAGE_NAME: scraiber/fastapi-db-example
     docker:
-      - image: cimg/base:2024.02
+      - image: cimg/base:2026.08
+
 jobs:
+  lint:
+    docker:
+      - image: cimg/python:3.14
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Install uv
+          command: |
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            # Each step is a fresh shell; BASH_ENV is how PATH survives.
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Check the lockfile is up to date
+          command: uv lock --check
+      - run:
+          name: Ruff
+          command: |
+            uv run ruff check --output-format=github .
+            uv run ruff format --check .
+
   build:
     executor: docker-publisher
     resource_class: small
@@ -16,17 +37,17 @@ jobs:
       - setup_remote_docker
       - run:
           name: Build Docker image
-          command: |
-            docker build -t $IMAGE_NAME:latest .
+          command: docker build --target runtime -t $IMAGE_NAME:latest .
       - run:
           name: Install trivy
-          command: |
-            curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s
+          command: curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s
       - run:
           name: Scan the local image with trivy
           command: |
+            # Report everything, but only fail on CRITICAL issues we can act on:
+            # an unpatched base-image CVE must not block every release.
             ./bin/trivy image --exit-code 0 --severity MEDIUM,HIGH --no-progress $IMAGE_NAME:latest
-            ./bin/trivy image --exit-code 1 --severity CRITICAL --no-progress $IMAGE_NAME:latest
+            ./bin/trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed --no-progress $IMAGE_NAME:latest
       - run:
           name: Archive Docker image
           command: docker save -o image.tar $IMAGE_NAME
@@ -34,23 +55,26 @@ jobs:
           root: .
           paths:
             - ./image.tar
+
   test:
     machine:
-      image: ubuntu-2204:2024.01.1
-    environment:
+      image: ubuntu-2404:2026.05.1
     steps:
       - checkout
       - run:
-          name: Spin up docker-compose
-          command: |
-            docker-compose up -d --build
+          name: Spin up docker compose
+          command: docker compose up -d --build --wait --wait-timeout 300
       - run:
           name: Test FastAPI Example
-          command: |
-            sleep 10
-            docker-compose exec web pytest .
+          command: docker compose exec -T web pytest
+      - run:
+          name: Dump logs on failure
+          when: on_fail
+          command: docker compose logs --no-color
+
   publish-latest:
     executor: docker-publisher
+    resource_class: small
     steps:
       - attach_workspace:
           at: /tmp/workspace
@@ -63,6 +87,7 @@ jobs:
           command: |
             echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
             docker push $IMAGE_NAME:latest
+
   publish-tag:
     executor: docker-publisher
     resource_class: small
@@ -81,9 +106,14 @@ jobs:
             docker tag $IMAGE_NAME:latest $IMAGE_NAME:$IMAGE_TAG
             docker push $IMAGE_NAME:latest
             docker push $IMAGE_NAME:$IMAGE_TAG
+
 workflows:
   build-main:
     jobs:
+      - lint:
+          filters:
+            branches:
+              only: main
       - build:
           filters:
             branches:
@@ -94,27 +124,26 @@ workflows:
               only: main
       - publish-latest:
           requires:
+            - lint
             - build
             - test
           filters:
             branches:
               only: main
+
   build-tags:
     jobs:
-      - build:
+      - lint: &tag-filter
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
-      - test:
-          filters:
-            tags:
-              only: /^v.*/
-            branches:
-              ignore: /.*/
+      - build: *tag-filter
+      - test: *tag-filter
       - publish-tag:
           requires:
+            - lint
             - build
             - test
           filters:

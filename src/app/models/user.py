@@ -3,8 +3,8 @@ from datetime import datetime
 
 from sqlmodel import Field
 
-from app import generate_utc_time
 from app.schemas.user import UserBase
+from app.utils import generate_utc_time
 
 
 class User(UserBase, table=True):

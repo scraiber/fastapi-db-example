@@ -1,8 +1,6 @@
 import uuid
-from typing import List
 
 from fastapi import APIRouter, Depends
-
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.crud.user import UserCRUD
@@ -23,13 +21,17 @@ async def get_user(user_id: uuid.UUID, session: AsyncSession = Depends(get_repli
     return await UserCRUD(session=session).get(user_id=user_id)
 
 
-@router.get("/all", status_code=200, response_model=List[User])
-async def get_all_users(session: AsyncSession = Depends(get_replica_session)) -> List[User]:
+@router.get("/all", status_code=200, response_model=list[User])
+async def get_all_users(session: AsyncSession = Depends(get_replica_session)) -> list[User]:
     return await UserCRUD(session=session).get_all()
 
 
 @router.put("/", status_code=200, response_model=User)
-async def update_user(user_id: uuid.UUID, user_base: UserBase, session: AsyncSession = Depends(get_primary_session)) -> User:
+async def update_user(
+    user_id: uuid.UUID,
+    user_base: UserBase,
+    session: AsyncSession = Depends(get_primary_session),
+) -> User:
     return await UserCRUD(session=session).update_user(user_id=user_id, user_base=user_base)
 
 
