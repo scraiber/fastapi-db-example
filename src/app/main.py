@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.cache import dispose_redis
 from app.config import settings
 from app.db import dispose_db, init_db
-from app.router import health, redis, s3, user
+from app.router import account, health, quota, redis, s3, user
 from app.s3 import dispose_s3
 
 
@@ -40,3 +40,5 @@ app.include_router(health.router, prefix="/health", tags=["health"])
 app.include_router(user.router, prefix="/user", tags=["user (postgresql_example)"])
 app.include_router(redis.router, prefix="/redis", tags=["redis"])
 app.include_router(s3.router, prefix="/s3", tags=["s3"])
+app.include_router(account.router, prefix="/account", tags=["account (postgresql_example)"])
+app.include_router(quota.router, prefix="/quota", tags=["quota (postgresql_example)"])
