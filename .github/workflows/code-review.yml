@@ -1,0 +1,16 @@
+name: Code review
+
+on:
+  pull_request:
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenCode
+        run: curl -fsSL https://opencode.ai/install | sh
+
+      - name: Run review
+        run: 'echo "TODO: run the code review skill on this pull request"'
